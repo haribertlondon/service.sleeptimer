@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-service.sleeptimer 3.0.3 -- Kodi service entry point.
+service.sleeptimer 3.0.5 -- Kodi service entry point.
 
 Drives SleepTimerMachine on a 1 s tick.  Playback state comes from
 Player.GetActivePlayers with xbmc.Player as a cross-check; Kodi's global idle
@@ -15,7 +15,7 @@ from resources.lib import activity as act
 from resources.lib import kodiio
 from resources.lib import statemachine as sm
 
-VERSION = "3.0.3"
+VERSION = "3.0.5"
 TICK_SECONDS = 1.0
 
 

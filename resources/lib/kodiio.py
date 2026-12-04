@@ -24,38 +24,46 @@ def jsonrpc(method, **params):
 
 class Settings(object):
     """
-    Reads the addon settings.  Every accessor re-opens the Addon object so that
-    changes made in the settings dialog are picked up without a restart, and
-    every accessor is exception-safe: Kodi raises 'Unknown addon id' while the
+    Reads the addon settings.  The Addon object is kept and only re-opened
+    after onSettingsChanged (invalidate) or an error, so changes made in the
+    settings dialog are still picked up without a restart.  Re-opening it on
+    every read made Kodi re-parse the user settings.xml many times per second,
+    logging one 'requested setting (...) was not found' line per stale id.
+    Every accessor is exception-safe: Kodi raises 'Unknown addon id' while the
     addon is being reloaded, which must never kill the service thread.
     """
 
     def __init__(self):
         self._cache = None
         self._cached_at = 0.0
+        self._addon_obj = None
 
     # ----------------------------------------------------------- raw accessors
 
-    @staticmethod
-    def _addon():
-        return xbmcaddon.Addon(ADDON_ID)
+    def _addon(self):
+        if self._addon_obj is None:
+            self._addon_obj = xbmcaddon.Addon(ADDON_ID)
+        return self._addon_obj
 
     def raw_int(self, key, default=0):
         try:
             return int(self._addon().getSettingInt(key))
         except Exception:
+            self._addon_obj = None
             return default
 
     def raw_string(self, key, default=""):
         try:
             return self._addon().getSettingString(key) or default
         except Exception:
+            self._addon_obj = None
             return default
 
     def raw_bool(self, key, default=False):
         try:
             return bool(self._addon().getSettingBool(key))
         except Exception:
+            self._addon_obj = None
             return default
 
     def localize(self, sid):
@@ -96,6 +104,7 @@ class Settings(object):
 
     def invalidate(self):
         self._cache = None
+        self._addon_obj = None
 
 
 class KodiIO(object):
