@@ -204,8 +204,8 @@ msgid "Verify command"
 msgstr "Pruefbefehl"
 
 msgctxt "#32062"
-msgid "Optional shell command that exits with 0 when the TV is off, e.g. 'cec-ctl -S | grep -q Standby'. Only when this is set will the power code be sent more than once. Leave empty to send exactly one toggle."
-msgstr "Optionaler Shell-Befehl, der mit 0 endet, wenn der Fernseher aus ist, z. B. 'cec-ctl -S | grep -q Standby'. Nur wenn dieser gesetzt ist, wird der Einschaltcode mehrmals gesendet. Leer lassen, um genau einmal zu senden."
+msgid "Optional shell command that reports the TV state by its exit code: 0 = off, 1 = on, anything else = no answer. The power code is only sent when the TV is not off, and again if it stays on. See the README for a CEC example. Leave empty to send exactly one toggle without checking."
+msgstr "Optionaler Shell-Befehl, der den TV-Zustand per Exit-Code meldet: 0 = aus, 1 = an, alles andere = keine Antwort. Der Einschaltcode wird nur gesendet, wenn der Fernseher nicht aus ist, und erneut, wenn er an bleibt. Ein CEC-Beispiel steht im README. Leer lassen, um ohne Pruefung genau einmal zu senden."
 
 msgctxt "#32063"
 msgid "Maximum retries"

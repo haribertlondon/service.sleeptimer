@@ -162,8 +162,11 @@ class KodiIO(object):
             xbmc.executebuiltin("CECActivateSource")
 
     def tv_on_cancel_only(self):
-        """Used on entry to Idle: drop any pending off sequence, send nothing."""
+        """Drop any pending off sequence, send nothing."""
         self._tv_off.cancel()
+
+    def discard_activity(self):
+        self._activity.reset()
 
     # --------------------------------------------------------------- playback
 

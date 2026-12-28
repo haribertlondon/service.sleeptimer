@@ -11,6 +11,8 @@ Actuators protocol
     io.set_volume(pct)              set Kodi volume
     io.tv_off()                     start the cancellable TV-off worker
     io.tv_on()                      cancel any TV-off worker, switch TV on
+    io.tv_on_cancel_only()          cancel any TV-off worker, send nothing
+    io.discard_activity()           forget activity reported until now
     io.stop_playback()              stop the active player
     io.activate_screensaver()       force Kodi's screensaver on
     io.notify_ramp(seconds)         OSD notification at ramp start
@@ -103,8 +105,8 @@ class SleepTimerMachine(object):
             "state %s -> %s (t=%.0fs, session=%.0fs)"
             % (self.state, state, self.elapsed, self.session_elapsed)
         )
-        self.state = state
-        self._on_enter(state)
+        previous, self.state = self.state, state
+        self._on_enter(state, previous)
 
     def _restore_volume(self):
         if self.saved_volume is None:
@@ -124,13 +126,16 @@ class SleepTimerMachine(object):
 
     # ----------------------------------------------------------- entry actions
 
-    def _on_enter(self, state):
+    def _on_enter(self, state, previous):
         if state == IDLE:
             # Safety net: every abnormal exit lands here and must leave the
             # volume the way the user had it.
             self._restore_volume()
             self.saved_volume = None
-            self._io.tv_on_cancel_only()
+            # After a normal shutdown the worker is still checking whether the
+            # TV went off and must finish; _tick_idle cancels it on wake-up.
+            if previous != TURN_OFF:
+                self._io.tv_on_cancel_only()
             self.tv_is_off = False
             self._not_playing_since = None
 
@@ -201,6 +206,9 @@ class SleepTimerMachine(object):
     # --- Idle
 
     def _tick_idle(self, cfg, playing, user_activity, reason):
+        if playing or user_activity:
+            # The user is back: a pending retry must not switch the TV off.
+            self._io.tv_on_cancel_only()
         if playing:
             self._start_session()
 
@@ -345,6 +353,9 @@ class SleepTimerMachine(object):
         self._io.sleep(cfg.volume_restore_delay)
 
         self._restore_volume()
+        # Stopping playback can deactivate the screensaver by itself.  That is
+        # not the user and must not cancel the TV-off worker.
+        self._io.discard_activity()
         self._goto(IDLE)
 
     # --------------------------------------------------------------- actuators

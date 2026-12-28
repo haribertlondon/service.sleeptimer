@@ -1,8 +1,33 @@
-# service.sleeptimer 3.0.3
+# service.sleeptimer 3.0.6
 
 A Kodi sleep timer for falling asleep in front of a movie: it fades the volume
 out instead of cutting playback dead, and it can switch the TV off early while
 the audio keeps running.
+
+## 3.0.6 fixes the TV turning on by itself
+
+The IR power code is a toggle. Up to 3.0.5 it was sent without asking whether the
+TV was still on, so a TV that was switched off by hand while Kodi kept playing came
+back on when the timer ran out. The check after sending never ran either: the addon
+cancelled it 5 s after switching off, so a missed IR code left the TV on.
+
+Now the verify command runs **before every send**:
+
+| Exit code | Meaning | What happens |
+|---|---|---|
+| 0 | TV is off | nothing is sent |
+| 1 | TV is on | send, wait the retry interval, check again |
+| other, timeout | no answer | ask up to 3 times, then send at most once |
+
+Verify command for a TV that reports its power state over CEC (tested with an LG):
+
+```sh
+cec-ctl -d /dev/cec0 --to 0 --give-device-power-status | awk '/pwr-state: standby/{r=1} /pwr-state: on/{r=2} END{exit r==1?0:(r==2?1:2)}'
+```
+
+The older `cec-ctl -S | grep -q Standby` still works, but it takes about 7 s and
+reports "on" when the TV does not answer. The retry interval must be longer than the
+TV needs to report standby (the LG: 6-7 s).
 
 ## 3.0.3 fixes the "TV on all night" bug
 
@@ -69,14 +94,14 @@ Split your command into two settings:
 |---|---|
 | Command type | Shell command |
 | TV off command | `ir-ctl -S nec:0x408 -d /dev/lirc0` |
-| Verify command | `cec-ctl -S \| grep -q Standby` |
+| Verify command | see [3.0.6](#306-fixes-the-tv-turning-on-by-itself) |
 | Maximum retries | `3` |
 | Retry interval | `30 s` |
 
-The worker sends the code once, waits, runs the verify command, and re-sends at
-most *Maximum retries* times. **If no verify command is set, the code is sent
+The worker runs the verify command, sends the code if the TV is not off, waits,
+checks again, and re-sends at most *Maximum retries* times. **If no verify command is set, the code is sent
 exactly once** — the only safe default for a toggle. Any pending retry is
-cancelled the instant you wake up or the session ends, and every subprocess gets
+cancelled the instant you wake up or stop playback yourself, and every subprocess gets
 `DEVNULL` plus a kill-on-timeout.
 
 ## Behaviour
@@ -123,7 +148,9 @@ Two clocks:
 | `session` is immune to user activity | A hard cap that interaction cannot extend |
 | `t` resets only on genuine interaction | Pause, seek, volume, keys, screensaver wake |
 | `savedVolume` is sampled only in `Watching`/`WatchingTvOff` | Sampling during the ramp would save an already-reduced value |
-| Entering `Idle` restores `savedVolume` and cancels pending TV-off | Makes every abnormal exit safe |
+| Entering `Idle` restores `savedVolume` | Makes every abnormal exit safe |
+| Pending TV-off survives only the normal `TurnOff -> Idle`; activity or playback in `Idle` cancels it | The check runs after the session has ended |
+| The TV state is checked before every send | The TV may have been switched off by hand |
 | `tvIsOff` gates every power-code send | The IR code is a toggle; a second send switches the TV back on |
 | Retries only with a verify command, and always bounded | Unbounded retries on a toggle are catastrophic |
 | The fade-out's own volume writes are filtered from activity | Otherwise the ramp resets its own timer |
@@ -187,10 +214,6 @@ resets. Activity decisions are logged on both sides:
 python3 -m unittest discover -s tests -v
 ```
 
-`tests/test_logreplay.py` replays the actual failed overnight session
-transcribed from `kodi.log`. It asserts both that the old semantics never sleep
-(reproducing the bug) and that the new semantics shut down correctly.
-
 ## Files
 
 ```
@@ -210,8 +233,8 @@ service.sleeptimer/
 │       ├── resource.language.en_gb/strings.po
 │       └── resource.language.de_de/strings.po
 └── tests/
-    ├── test_statemachine.py         17 unit tests
-    └── test_logreplay.py            4 tests replaying the real log
+    ├── test_statemachine.py         state machine
+    └── test_tvpower.py              TV-off worker with a fake TV
 ```
 
 ## Remaining hardware caveats
@@ -225,6 +248,11 @@ service.sleeptimer/
   in perceived loudness; the fade sounds faster near the end.
 
 ## Changelog
+
+### 3.0.6
+- TV state is checked before every send: a TV that is already off stays off
+- Check and retry after sending really run now
+- Verify command can report "no answer"
 
 ### 3.0.3
 - Playlist advancement no longer resets the sleep timer *(the overnight bug)*

@@ -19,7 +19,7 @@ cannot be cancelled. Replace it:
 | Setting | Old | New |
 |---|---|---|
 | TV off command | `while ! cec-ctl -S \| grep -q "Standby"; do ir-ctl -S nec:0x408 -d /dev/lirc0; sleep 30; done` | `ir-ctl -S nec:0x408 -d /dev/lirc0` |
-| Verify command | *(did not exist)* | `cec-ctl -S \| grep -q Standby` |
+| Verify command | *(did not exist)* | see the README, section 3.0.6 |
 
 Keep **Command type = Shell command**. Leave *Maximum retries* at 3 and
 *Retry interval* at 30 s.

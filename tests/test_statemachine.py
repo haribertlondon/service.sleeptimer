@@ -22,6 +22,8 @@ class FakeIO(object):
         self.events = []
         self.tv_off_count = 0
         self.tv_on_count = 0
+        self.cancel_count = 0
+        self.discarded = 0
         self.stopped = 0
         self.screensaver = 0
         self.notifications = []
@@ -40,6 +42,12 @@ class FakeIO(object):
     def tv_on(self):
         self.tv_on_count += 1
         self.events.append(("tv_on", None))
+
+    def tv_on_cancel_only(self):
+        self.cancel_count += 1
+
+    def discard_activity(self):
+        self.discarded += 1
 
     def stop_playback(self):
         self.stopped += 1
@@ -79,6 +87,7 @@ def make(sleep_min=45, tvoff_min=0, reduction=7, interval=5,
         enabled=True,
         movie_sleep_timer=sleep_min * 60,
         tv_off_timer=tvoff_min * 60,
+        session_max_timer=0,
         volume_reduction_percent=reduction,
         volume_reduction_interval=interval,
         notify_on_ramp=notify,
@@ -346,6 +355,54 @@ class TestPlaybackLoss(unittest.TestCase):
         self.assertFalse(m.tv_is_off)
 
 
+class TestTvOffWorkerLifetime(unittest.TestCase):
+    """The worker checks and retries for a while after the machine is Idle."""
+
+    def slept(self):
+        m, io, clock, _ = make(sleep_min=1, volume=7)
+        m.tick(True, False)
+        clock.advance(61)
+        m.tick(True, False)
+        clock.advance(5)
+        io.cancel_count = 0
+        m.tick(True, False)
+        self.assertEqual(m.state, sm.IDLE)
+        self.assertEqual(io.tv_off_count, 1)
+        return m, io, clock
+
+    def test_normal_end_does_not_cancel_the_worker(self):
+        """Regression: 38 of 38 checks were cancelled 5 s after the send."""
+        m, io, clock = self.slept()
+        for _ in range(60):
+            clock.advance(1)
+            m.tick(False, False)
+        self.assertEqual(io.cancel_count, 0)
+
+    def test_own_stop_sequence_is_not_user_activity(self):
+        _, io, _ = self.slept()
+        self.assertEqual(io.discarded, 1)
+
+    def test_user_activity_in_idle_cancels_the_worker(self):
+        m, io, _ = self.slept()
+        m.tick(False, True)
+        self.assertEqual(io.cancel_count, 1)
+
+    def test_new_playback_cancels_the_worker(self):
+        m, io, _ = self.slept()
+        m.tick(True, False)
+        self.assertEqual(io.cancel_count, 1)
+        self.assertEqual(m.state, sm.WATCHING)
+
+    def test_manual_stop_still_cancels_the_worker(self):
+        m, io, clock, _ = make(sleep_min=45, tvoff_min=10)
+        m.tick(True, False)
+        clock.advance(10 * 60 + 1)
+        m.tick(True, False)
+        run_for(m, clock, 70, playing=False)
+        self.assertEqual(m.state, sm.IDLE)
+        self.assertGreaterEqual(io.cancel_count, 1)
+
+
 class TestDisabled(unittest.TestCase):
     def test_disabled_forces_idle_and_restores_volume(self):
         cfg_holder = {}
@@ -355,6 +412,7 @@ class TestDisabled(unittest.TestCase):
 
         cfg_holder["cfg"] = sm.Config(
             enabled=True, movie_sleep_timer=60, tv_off_timer=0,
+            session_max_timer=0,
             volume_reduction_percent=7, volume_reduction_interval=5,
             notify_on_ramp=False, tv_off_command="off", tv_on_command="on",
             stop_grace_period=60, volume_restore_delay=0,
@@ -371,6 +429,7 @@ class TestDisabled(unittest.TestCase):
 
         cfg_holder["cfg"] = sm.Config(
             enabled=False, movie_sleep_timer=60, tv_off_timer=0,
+            session_max_timer=0,
             volume_reduction_percent=7, volume_reduction_interval=5,
             notify_on_ramp=False, tv_off_command="off", tv_on_command="on",
             stop_grace_period=60, volume_restore_delay=0,

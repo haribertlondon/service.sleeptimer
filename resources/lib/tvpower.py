@@ -24,13 +24,21 @@ That has three fatal problems:
   3. Launched with stdout/stderr=PIPE and no reader, it deadlocks as soon as
      cec-ctl fills the 64 KB pipe buffer.
 
-So the retry logic lives here instead: a daemon thread that sends the toggle,
-waits, verifies, and gives up after a bounded number of attempts -- and that
-can be cancelled instantly when the user wakes up.
+So the retry logic lives here instead: a daemon thread that checks the TV, sends
+the toggle only if the TV is on, waits, checks again, and gives up after a
+bounded number of attempts -- and that can be cancelled instantly when the user
+wakes up.
 """
 
 import subprocess
 import threading
+
+TV_OFF = "off"
+TV_ON = "on"
+TV_UNKNOWN = "unknown"
+
+STATE_QUERIES = 3        # how often to ask before the state counts as unknown
+STATE_QUERY_PAUSE = 5    # seconds between two queries
 
 
 def run_detached(command, mode, log, timeout=None):
@@ -79,12 +87,12 @@ def _kill(proc, log):
 
 class TvPowerOff(object):
     """
-    Sends the IR toggle, then optionally verifies and retries.
+    Sends the IR toggle if the TV is on, then checks and retries.
 
-    Verification is a shell command whose exit code 0 means "the TV is off"
-    (e.g. `cec-ctl -S | grep -q Standby`).  Without a verify command exactly
-    one toggle is sent and that is the end of it -- the safe default for a
-    toggle-only button.
+    The verify command reports the TV state by its exit code: 0 = off, 1 = on,
+    anything else = no answer (see README).  Without an answer the toggle is
+    sent at most once.  Without a verify command exactly one toggle is sent and
+    that is the end of it -- the safe default for a toggle-only button.
     """
 
     def __init__(self, settings, log):
@@ -137,41 +145,73 @@ class TvPowerOff(object):
             self._log("no TV-off command configured", force=True)
             return
 
-        attempts = 1 + (retries if verify else 0)
+        if not verify:
+            # Toggle-only button with no way to check: send exactly once.
+            if not cancel.is_set():
+                self._log("sending TV-off toggle (no verify command)",
+                          force=True)
+                run_detached(off_cmd, mode, self._log, timeout=cmd_timeout)
+            return
 
-        for attempt in range(1, attempts + 1):
+        attempts = 1 + retries
+        sent = 0
+
+        while True:
+            # Always ask before sending: the TV may have been switched off by
+            # hand, and the toggle would switch it back on.
+            state = self._tv_state(verify, cmd_timeout, cancel)
             if cancel.is_set():
-                self._log("TV-off cancelled before attempt %d" % attempt,
+                self._log("TV-off cancelled", force=True)
+                return
+
+            if state == TV_OFF:
+                self._log("TV confirmed off" if sent
+                          else "TV already off, not sending the toggle",
                           force=True)
                 return
 
-            self._log("sending TV-off toggle (attempt %d/%d)"
-                      % (attempt, attempts), force=True)
+            if state == TV_UNKNOWN and sent:
+                self._log("TV does not report its state; NOT re-sending the "
+                          "toggle, because it could switch the TV back on",
+                          force=True)
+                return
+
+            if sent >= attempts:
+                self._log("giving up after %d attempt(s), TV is still on"
+                          % sent, force=True)
+                return
+
+            sent += 1
+            self._log("sending TV-off toggle (attempt %d/%d, TV state: %s)"
+                      % (sent, attempts, state), force=True)
             run_detached(off_cmd, mode, self._log, timeout=cmd_timeout)
 
-            if not verify:
-                # Toggle-only button with no way to check: send exactly once.
+            if self._wait(interval, cancel):
+                self._log("TV-off cancelled while waiting", force=True)
                 return
 
-            # Wait before verifying, in cancellable slices.
-            waited = 0.0
-            while waited < interval:
-                if cancel.wait(1.0):
-                    self._log("TV-off cancelled while waiting", force=True)
-                    return
-                waited += 1.0
-
-            if cancel.is_set():
-                return
-
-            rc = run_detached(verify, "shell", self._log, timeout=cmd_timeout)
+    def _tv_state(self, verify, timeout, cancel):
+        """
+        Exit code 0 = off, 1 = on, anything else or a timeout = no answer.
+        TVs skip single CEC answers, so a missing one is asked for again.
+        """
+        for query in range(STATE_QUERIES):
+            if query and self._wait(STATE_QUERY_PAUSE, cancel):
+                break
+            rc = run_detached(verify, "shell", self._log, timeout=timeout)
             if rc == 0:
-                self._log("TV confirmed off", force=True)
-                return
-            self._log("TV still not off (verify rc=%s)" % rc, force=True)
+                return TV_OFF
+            if rc == 1:
+                return TV_ON
+            self._log("no TV state (verify rc=%s)" % rc)
+        return TV_UNKNOWN
 
-        self._log(
-            "giving up after %d attempt(s); NOT re-sending the toggle, because "
-            "another send could switch the TV back on" % attempts,
-            force=True,
-        )
+    @staticmethod
+    def _wait(seconds, cancel):
+        """Wait in cancellable slices.  Returns True when cancelled."""
+        waited = 0.0
+        while waited < seconds:
+            if cancel.wait(1.0):
+                return True
+            waited += 1.0
+        return cancel.is_set()

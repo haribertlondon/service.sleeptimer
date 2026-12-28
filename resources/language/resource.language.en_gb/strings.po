@@ -204,7 +204,7 @@ msgid "Verify command"
 msgstr ""
 
 msgctxt "#32062"
-msgid "Optional shell command that exits with 0 when the TV is off, e.g. 'cec-ctl -S | grep -q Standby'. Only when this is set will the power code be sent more than once. Leave empty to send exactly one toggle."
+msgid "Optional shell command that reports the TV state by its exit code: 0 = off, 1 = on, anything else = no answer. The power code is only sent when the TV is not off, and again if it stays on. See the README for a CEC example. Leave empty to send exactly one toggle without checking."
 msgstr ""
 
 msgctxt "#32063"
