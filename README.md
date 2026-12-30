@@ -1,8 +1,25 @@
-# service.sleeptimer 3.0.6
+# service.sleeptimer 3.0.7
 
 A Kodi sleep timer for falling asleep in front of a movie: it fades the volume
 out instead of cutting playback dead, and it can switch the TV off early while
 the audio keeps running.
+
+## 3.0.7 switches the TV off when the screensaver starts
+
+Kodi's CEC setting *Wake devices when deactivating screensaver* switches the TV on
+whenever the screensaver ends. After the sleep timer had ended, one accidental key
+press at night was enough: the TV came on and stayed on, because the timer was
+already idle.
+
+New setting **Switch TV off when the screensaver starts** (TV category, on by
+default): when Kodi's screensaver starts, also the dim screensaver on a paused
+video, the TV-off worker runs. It checks the TV state first, so a TV that is
+already off stays off. It needs a TV-off command **and** a verify command; without
+a verify command the setting does nothing. A pending retry is cancelled when the
+screensaver ends or playback starts, and Kodi's CEC wake switches the TV on again.
+
+The screensaver starts after Kodi's screensaver time (*Settings → Interface →
+Screensaver*), so the TV goes off at most that long after the last key press.
 
 ## 3.0.6 fixes the TV turning on by itself
 
@@ -151,6 +168,7 @@ Two clocks:
 | Entering `Idle` restores `savedVolume` | Makes every abnormal exit safe |
 | Pending TV-off survives only the normal `TurnOff -> Idle`; activity or playback in `Idle` cancels it | The check runs after the session has ended |
 | The TV state is checked before every send | The TV may have been switched off by hand |
+| The screensaver guard runs only in `Idle`/`Watching`, only with a verify command, and not while a TV-off worker runs | The timer's own TV-off and its own screensaver must not start a second toggle |
 | `tvIsOff` gates every power-code send | The IR code is a toggle; a second send switches the TV back on |
 | Retries only with a verify command, and always bounded | Unbounded retries on a toggle are catastrophic |
 | The fade-out's own volume writes are filtered from activity | Otherwise the ramp resets its own timer |
@@ -248,6 +266,9 @@ service.sleeptimer/
   in perceived loudness; the fade sounds faster near the end.
 
 ## Changelog
+
+### 3.0.7
+- TV is switched off when Kodi's screensaver starts, also on a paused video
 
 ### 3.0.6
 - TV state is checked before every send: a TV that is already off stays off

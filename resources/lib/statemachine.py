@@ -12,6 +12,7 @@ Actuators protocol
     io.tv_off()                     start the cancellable TV-off worker
     io.tv_on()                      cancel any TV-off worker, switch TV on
     io.tv_on_cancel_only()          cancel any TV-off worker, send nothing
+    io.tv_off_busy() -> bool        True while a TV-off worker is running
     io.discard_activity()           forget activity reported until now
     io.stop_playback()              stop the active player
     io.activate_screensaver()       force Kodi's screensaver on
@@ -50,11 +51,18 @@ class Config(object):
         "tv_on_command",
         "stop_grace_period",
         "volume_restore_delay",
+        "tv_off_on_screensaver",
     )
+
+    # Settings added after 3.0.6 are optional, so older callers stay valid.
+    _OPTIONAL = {"tv_off_on_screensaver": False}
 
     def __init__(self, **kw):
         for name in self.__slots__:
-            setattr(self, name, kw[name])
+            if name in self._OPTIONAL:
+                setattr(self, name, kw.get(name, self._OPTIONAL[name]))
+            else:
+                setattr(self, name, kw[name])
 
     @property
     def tv_off_active(self):
@@ -85,6 +93,9 @@ class SleepTimerMachine(object):
 
         self.saved_volume = None        # sampled in Watching / WatchingTvOff
         self.tv_is_off = False          # IR toggle bookkeeping
+
+        self._screensaver_was_active = False
+        self._guard_sent = False        # TV-off started by the screensaver
 
     # ------------------------------------------------------------------ utils
 
@@ -176,7 +187,8 @@ class SleepTimerMachine(object):
 
     # -------------------------------------------------------------- transitions
 
-    def tick(self, playing, user_activity, activity_reason=""):
+    def tick(self, playing, user_activity, activity_reason="",
+             screensaver_active=False):
         """
         Advance the machine by one step.
 
@@ -186,13 +198,17 @@ class SleepTimerMachine(object):
                             advancement (onPlayBackStarted / onAVStarted /
                             Player.OnPlay) and this machine's own volume writes
                             are NOT user activity.
+        screensaver_active -- True while Kodi's screensaver (or dim) is shown
         """
         cfg = self._config_provider()
 
         if not cfg.enabled:
             if self.state != IDLE:
                 self._goto(IDLE)
+            self._screensaver_was_active = bool(screensaver_active)
             return
+
+        self._screensaver_guard(cfg, bool(screensaver_active), user_activity)
 
         handler = {
             IDLE: self._tick_idle,
@@ -203,12 +219,48 @@ class SleepTimerMachine(object):
         }[self.state]
         handler(cfg, playing, user_activity, activity_reason)
 
+    # --- screensaver guard
+
+    def _screensaver_guard(self, cfg, active, user_activity):
+        """
+        Switch the TV off when Kodi's screensaver starts, also on a paused
+        video.  Kodi's CEC "wake devices when deactivating screensaver" can
+        switch the TV on again at any time after the sleep timer has ended
+        (an accidental key press is enough), and nothing would switch it off.
+        The worker checks the TV state before sending the toggle.
+        """
+        rising = active and not self._screensaver_was_active
+        falling = self._screensaver_was_active and not active
+        self._screensaver_was_active = active
+
+        if self._guard_sent and falling:
+            # The user is back; switching the TV on is Kodi's CEC wake.  Other
+            # activity does not count while the screensaver is still shown:
+            # a JSON-RPC action resets Kodi's idle time without waking it.
+            self._io.tv_on_cancel_only()
+            self._guard_sent = False
+
+        if not rising or not cfg.tv_off_on_screensaver:
+            return
+        if self.state not in (IDLE, WATCHING):
+            # The sleep timer is switching the TV off itself.
+            return
+        if self._io.tv_off_busy():
+            # E.g. the screensaver the TurnOff sequence activates itself.
+            self._io.log("screensaver started, TV-off already running")
+            return
+        self._io.log("screensaver started -> switching TV off", force=True)
+        self._io.tv_off()
+        self._guard_sent = True
+
     # --- Idle
 
     def _tick_idle(self, cfg, playing, user_activity, reason):
-        if playing or user_activity:
+        if playing or (user_activity and not self._guard_sent):
             # The user is back: a pending retry must not switch the TV off.
+            # The screensaver guard's worker ends with the screensaver instead.
             self._io.tv_on_cancel_only()
+            self._guard_sent = False
         if playing:
             self._start_session()
 

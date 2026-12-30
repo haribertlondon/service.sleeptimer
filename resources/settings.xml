@@ -163,6 +163,14 @@
             <formatlabel>32025</formatlabel>
           </control>
         </setting>
+        <setting id="tv_off_on_screensaver" type="boolean" label="32070" help="32071">
+          <level>0</level>
+          <default>true</default>
+          <dependencies>
+            <dependency type="enable" setting="tv_off_verify_command" operator="!is"></dependency>
+          </dependencies>
+          <control type="toggle"/>
+        </setting>
         <setting id="tv_command_timeout" type="integer" label="32068" help="32069">
           <level>2</level>
           <default>15</default>

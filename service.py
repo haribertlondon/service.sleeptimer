@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-service.sleeptimer 3.0.6 -- Kodi service entry point.
+service.sleeptimer 3.0.7 -- Kodi service entry point.
 
 Drives SleepTimerMachine on a 1 s tick.  Playback state comes from
 Player.GetActivePlayers with xbmc.Player as a cross-check; Kodi's global idle
@@ -15,7 +15,7 @@ from resources.lib import activity as act
 from resources.lib import kodiio
 from resources.lib import statemachine as sm
 
-VERSION = "3.0.6"
+VERSION = "3.0.7"
 TICK_SECONDS = 1.0
 
 
@@ -71,6 +71,13 @@ class Service(object):
         except Exception:
             return False
 
+    @staticmethod
+    def _screensaver_active():
+        try:
+            return bool(xbmc.getCondVisibility("System.ScreenSaverActive"))
+        except Exception:
+            return False
+
     def _heartbeat(self, cfg):
         """
         Periodic progress line, so a log from a failed night immediately shows
@@ -109,7 +116,8 @@ class Service(object):
                 cfg = self._settings.snapshot()
                 playing = self._is_playing()
                 user_activity, reason = self._tracker.consume()
-                self._machine.tick(playing, user_activity, reason)
+                self._machine.tick(playing, user_activity, reason,
+                                   screensaver_active=self._screensaver_active())
                 self._heartbeat(cfg)
             except Exception as exc:
                 self._log("tick failed: %r" % exc, force=True)

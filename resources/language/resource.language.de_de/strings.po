@@ -235,6 +235,14 @@ msgctxt "#32069"
 msgid "A TV command that hangs longer than this is killed."
 msgstr "Ein TV-Befehl, der laenger haengt, wird beendet."
 
+msgctxt "#32070"
+msgid "Switch TV off when the screensaver starts"
+msgstr "Fernseher ausschalten, wenn der Bildschirmschoner startet"
+
+msgctxt "#32071"
+msgid "When Kodi's screensaver starts (also on a paused video) and the TV is on, switch it off. Needs a verify command. Catches a TV that Kodi switched on again via CEC after the sleep timer ended."
+msgstr "Wenn Kodis Bildschirmschoner startet (auch bei pausiertem Video) und der Fernseher an ist, wird er ausgeschaltet. Braucht einen Pruefbefehl. Faengt einen Fernseher ab, den Kodi nach dem Ende des Sleep-Timers per CEC wieder eingeschaltet hat."
+
 msgctxt "#32100"
 msgid "Sleeping in %d s - press any key to cancel"
 msgstr "Abschalten in %d s - Taste druecken zum Abbrechen"

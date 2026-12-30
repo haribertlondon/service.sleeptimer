@@ -27,6 +27,10 @@ class FakeIO(object):
         self.stopped = 0
         self.screensaver = 0
         self.notifications = []
+        self.busy = False
+
+    def tv_off_busy(self):
+        return self.busy
 
     def get_volume(self):
         return self.volume
@@ -82,7 +86,8 @@ class Clock(object):
 
 
 def make(sleep_min=45, tvoff_min=0, reduction=7, interval=5,
-         tv_off_command="ir-off", volume=100, notify=True):
+         tv_off_command="ir-off", volume=100, notify=True,
+         screensaver_guard=False):
     cfg = sm.Config(
         enabled=True,
         movie_sleep_timer=sleep_min * 60,
@@ -95,6 +100,7 @@ def make(sleep_min=45, tvoff_min=0, reduction=7, interval=5,
         tv_on_command="cec-on",
         stop_grace_period=60,
         volume_restore_delay=5,
+        tv_off_on_screensaver=screensaver_guard,
     )
     io = FakeIO(volume=volume)
     clock = Clock()
@@ -401,6 +407,120 @@ class TestTvOffWorkerLifetime(unittest.TestCase):
         run_for(m, clock, 70, playing=False)
         self.assertEqual(m.state, sm.IDLE)
         self.assertGreaterEqual(io.cancel_count, 1)
+
+
+class TestScreensaverGuard(unittest.TestCase):
+    """Kodi's CEC wake switched the TV on again after the timer had ended."""
+
+    def test_config_default_is_off_for_old_callers(self):
+        cfg = sm.Config(
+            enabled=True, movie_sleep_timer=60, tv_off_timer=0,
+            session_max_timer=0, volume_reduction_percent=7,
+            volume_reduction_interval=5, notify_on_ramp=False,
+            tv_off_command="", tv_on_command="", stop_grace_period=60,
+            volume_restore_delay=5,
+        )
+        self.assertFalse(cfg.tv_off_on_screensaver)
+
+    def test_idle_screensaver_switches_tv_off_once(self):
+        m, io, clock, _ = make(screensaver_guard=True)
+        m.tick(False, False, screensaver_active=False)
+        for _ in range(30):
+            m.tick(False, False, screensaver_active=True)
+            clock.advance(1)
+        self.assertEqual(io.tv_off_count, 1)
+        self.assertEqual(m.state, sm.IDLE)
+
+    def test_screensaver_already_active_at_start(self):
+        m, io, _, _ = make(screensaver_guard=True)
+        m.tick(False, False, screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 1)
+
+    def test_every_new_screensaver_switches_off_again(self):
+        m, io, _, _ = make(screensaver_guard=True)
+        m.tick(False, False, screensaver_active=True)
+        m.tick(False, True, "screensaverDeactivated", screensaver_active=False)
+        m.tick(False, False, screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 2)
+
+    def test_paused_video_switches_tv_off(self):
+        m, io, _, _ = make(screensaver_guard=True)
+        m.tick(True, False)
+        self.assertEqual(m.state, sm.WATCHING)
+        m.tick(True, False, screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 1)
+        self.assertEqual(m.state, sm.WATCHING)
+        self.assertFalse(m.tv_is_off)
+
+    def test_wake_up_in_watching_cancels_the_worker(self):
+        m, io, _, _ = make(screensaver_guard=True)
+        m.tick(True, False)
+        m.tick(True, False, screensaver_active=True)
+        io.cancel_count = 0
+        m.tick(True, True, "screensaverDeactivated", screensaver_active=False)
+        self.assertEqual(io.cancel_count, 1)
+        m.tick(True, True, "keypress")
+        self.assertEqual(io.cancel_count, 1)
+
+    def test_activity_while_screensaver_shown_does_not_cancel(self):
+        """Regression: kodi-send resets the idle time in the same tick."""
+        m, io, _, _ = make(screensaver_guard=True)
+        m.tick(False, False)
+        io.cancel_count = 0
+        m.tick(False, True, "globalIdleTime reset", screensaver_active=True)
+        m.tick(False, True, "globalIdleTime reset", screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 1)
+        self.assertEqual(io.cancel_count, 0)
+        m.tick(False, True, "screensaverDeactivated", screensaver_active=False)
+        self.assertGreaterEqual(io.cancel_count, 1)
+
+    def test_playback_start_cancels_the_guard_worker(self):
+        m, io, _, _ = make(screensaver_guard=True)
+        m.tick(False, False, screensaver_active=True)
+        io.cancel_count = 0
+        m.tick(True, False, screensaver_active=True)
+        self.assertEqual(io.cancel_count, 1)
+        self.assertEqual(m.state, sm.WATCHING)
+
+    def test_setting_off_does_nothing(self):
+        m, io, _, _ = make(screensaver_guard=False)
+        m.tick(False, False, screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 0)
+
+    def test_not_while_the_timer_handles_the_tv(self):
+        m, io, clock, _ = make(sleep_min=45, tvoff_min=10,
+                               screensaver_guard=True)
+        m.tick(True, False)
+        clock.advance(10 * 60 + 1)
+        m.tick(True, False)
+        self.assertEqual(m.state, sm.WATCHING_TV_OFF)
+        self.assertEqual(io.tv_off_count, 1)
+        m.tick(True, False, screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 1)
+
+    def test_not_during_ramp(self):
+        m, io, clock, _ = make(sleep_min=1, screensaver_guard=True)
+        m.tick(True, False)
+        clock.advance(61)
+        m.tick(True, False)
+        self.assertEqual(m.state, sm.RAMP_DOWN)
+        m.tick(True, False, screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 0)
+
+    def test_own_screensaver_after_turn_off_starts_no_second_worker(self):
+        m, io, clock, _ = make(sleep_min=1, volume=7, screensaver_guard=True)
+        m.tick(True, False)
+        clock.advance(61)
+        m.tick(True, False)
+        clock.advance(5)
+        m.tick(True, False)
+        self.assertEqual(m.state, sm.IDLE)
+        self.assertEqual(io.tv_off_count, 1)
+        io.busy = True
+        io.cancel_count = 0
+        m.tick(False, False, screensaver_active=True)
+        self.assertEqual(io.tv_off_count, 1)
+        self.assertEqual(io.cancel_count, 0)
 
 
 class TestDisabled(unittest.TestCase):

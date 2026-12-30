@@ -81,6 +81,8 @@ class Settings(object):
     # -------------------------------------------------------------- snapshot
 
     def _build(self):
+        tv_off_command = self.raw_string("tv_off_command").strip()
+        verify = self.raw_string("tv_off_verify_command").strip()
         return sm.Config(
             enabled=self.raw_bool("enabled", True),
             movie_sleep_timer=self.raw_int("movie_sleep_timer", 45) * 60,
@@ -89,10 +91,16 @@ class Settings(object):
             volume_reduction_percent=self.raw_int("volume_reduction_percent", 7),
             volume_reduction_interval=self.raw_int("volume_reduction_interval", 5),
             notify_on_ramp=self.raw_bool("notify_on_ramp", True),
-            tv_off_command=self.raw_string("tv_off_command").strip(),
+            tv_off_command=tv_off_command,
             tv_on_command=self.raw_string("tv_on_command").strip(),
             stop_grace_period=self.raw_int("stop_grace_period", 60),
             volume_restore_delay=self.raw_int("volume_restore_delay", 5),
+            # Only with a verify command: the toggle must never be sent blind
+            # to a TV that is already off.
+            tv_off_on_screensaver=(
+                self.raw_bool("tv_off_on_screensaver", True)
+                and bool(tv_off_command) and bool(verify)
+            ),
         )
 
     def snapshot(self):
@@ -164,6 +172,9 @@ class KodiIO(object):
     def tv_on_cancel_only(self):
         """Drop any pending off sequence, send nothing."""
         self._tv_off.cancel()
+
+    def tv_off_busy(self):
+        return self._tv_off.busy
 
     def discard_activity(self):
         self._activity.reset()
